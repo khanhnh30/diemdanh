@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Điểm danh</title>
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:#f4f6fa;color:#1d2433}
+  .wrap{max-width:420px;margin:0 auto;padding:20px 16px}
+  .card{background:#fff;border-radius:16px;padding:22px;box-shadow:0 2px 12px rgba(0,0,0,.06)}
+  h1{font-size:21px;margin:0 0 4px}
+  .sub{color:#667085;font-size:14px;margin-bottom:8px}
+  label{display:block;font-size:14px;font-weight:600;margin:14px 0 6px}
+  input{width:100%;font-size:18px;padding:12px;border:1px solid #cdd3df;border-radius:10px}
+  button{width:100%;margin-top:18px;padding:15px;font-size:18px;font-weight:700;border:0;border-radius:12px;background:#2457d6;color:#fff}
+  button:disabled{opacity:.5}
+  .err{color:#b42318;background:#fef3f2;border-radius:10px;padding:12px;margin-top:14px;font-size:15px;line-height:1.5}
+  .hint{font-size:13px;color:#667085;margin-top:14px;line-height:1.5}
+  .big{font-size:64px;text-align:center;line-height:1;margin:6px 0 10px}
+  .ok h1{color:#137a3b;text-align:center}
+  .info{font-size:16px;line-height:1.8;text-align:center}
+  .spin{display:inline-block;width:18px;height:18px;border:3px solid #cdd3df;border-top-color:#2457d6;border-radius:50%;animation:s 1s linear infinite;vertical-align:-3px;margin-right:8px}
+  @keyframes s{to{transform:rotate(360deg)}}
+</style>
+</head>
+<body>
+<div class="wrap"><div class="card" id="app"><span class="spin"></span>Đang kiểm tra mã...</div></div>
+
+<script>
+/* ====== DÁN LINK ỨNG DỤNG WEB (/exec) CỦA ANH VÀO GIỮA HAI DẤU NHÁY ====== */
+const API = 'https://script.google.com/macros/s/AKfycbx7MqrNH5puKqquMFKXzDBV3u45rtfV2KFeAB9HpqhQOV2mgQj0mSkfl5AkI3KcsFS4/exec';
+/* ========================================================================= */
+
+const T = (new URLSearchParams(location.search).get('t') || '').replace(/[^\w.\-]/g, '');
+let VE = null, GPS = null;
+const app = document.getElementById('app');
+
+function esc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function hien(html){ app.innerHTML = html; }
+function loi(msg){ hien('<h1>Chưa điểm danh được</h1><div class="err">' + esc(msg) + '</div>'); }
+
+/* Mã máy: lưu ở cả localStorage và cookie cho chắc */
+function docCookie(){ const m = document.cookie.match(/(?:^|; )dd_may=([\w-]+)/); return m ? m[1] : null; }
+function layMaMay(){
+  let id = null;
+  try { id = localStorage.getItem('dd_may'); } catch (e) {}
+  if (!id) id = docCookie();
+  if (!id) {
+    id = (window.crypto && crypto.randomUUID) ? crypto.randomUUID()
+       : Date.now().toString(36) + Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
+    id = id.replace(/[^\w-]/g, '');
+  }
+  try { localStorage.setItem('dd_may', id); } catch (e) {}
+  document.cookie = 'dd_may=' + id + '; max-age=31536000; path=/; SameSite=Lax; Secure';
+  return id;
+}
+const MAY = layMaMay();
+
+async function goi(du_lieu){
+  for (let lan = 0; lan < 4; lan++) {
+    try {
+      const r = await fetch(API, { method: 'POST', body: JSON.stringify(du_lieu) });
+      const j = await r.json();
+      if (j.ok) return j.kq;
+      const m = String(j.loi || 'Lỗi không xác định').replace(/^(Error|Exception):\s*/, '');
+      if (lan < 3 && /simultaneous|too many|timed out|service|internal|lock/i.test(m)) { await ngu(1000 + Math.random() * 2000); continue; }
+      throw new Error(m);
+    } catch (e) {
+      if (e instanceof TypeError || e instanceof SyntaxError) {   // lỗi mạng
+        if (lan < 3) { await ngu(1500); continue; }
+        throw new Error('Mạng yếu, không gửi được. Hãy kiểm tra 4G/Wi-Fi rồi quét lại mã.');
+      }
+      throw e;
+    }
+  }
+}
+function ngu(ms){ return new Promise(r => setTimeout(r, ms)); }
+
+function layGPS(){
+  return new Promise((res, rej) => {
+    if (!navigator.geolocation) return rej(new Error('Điện thoại không hỗ trợ định vị.'));
+    navigator.geolocation.getCurrentPosition(
+      p => res(p.coords),
+      e => rej(new Error(e.code === 1
+        ? 'Bạn cần cho phép truy cập Vị trí. iPhone: Cài đặt → Quyền riêng tư → Dịch vụ định vị → Safari → "Khi dùng ứng dụng", rồi quét lại mã.'
+        : 'Không lấy được vị trí. Hãy bật Định vị (GPS) rồi quét lại mã.')),
+      { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 });
+  });
+}
+
+async function batDau(){
+  if (!T) return hien('<h1>Điểm danh</h1><p class="hint" style="font-size:16px">Hãy dùng <b>camera của điện thoại</b> quét mã QR đang chiếu trên màn hình lớp học.</p>');
+  if (API.indexOf('/exec') < 0) return loi('Trang chưa được cấu hình. Hãy báo giảng viên.');
+
+  GPS = layGPS();
+  GPS.catch(() => {});
+  try {
+    const r = await goi({ hanhDong: 'kiemTra', t: T, may: MAY });
+    VE = r.ve;
+    if (r.sv) {
+      hien('<h1>Xin chào ' + esc(r.sv.ten) + '</h1><div class="sub">MSSV ' + esc(r.sv.mssv) + ' · Lớp ' + esc(r.lop) + ' · Lượt ' + r.lan + '</div>'
+        + '<div id="e"></div><button id="nut">Điểm danh</button>'
+        + '<div class="hint">Không phải bạn? Báo giảng viên ngay.</div>');
+      document.getElementById('nut').onclick = () => bam(null, null);
+    } else {
+      formDangNhap(r);
+    }
+  } catch (e) { loi(e.message); }
+}
+
+function formDangNhap(r){
+  hien('<h1>Điểm danh lớp ' + esc(r.lop) + '</h1><div class="sub">Nhập MSSV và ngày sinh (chỉ lần đầu)</div>'
+    + '<label>Mã số sinh viên</label><input id="mssv" inputmode="numeric" autocomplete="off">'
+    + '<label>Ngày sinh (ngày/tháng/năm)</label><input id="ns" placeholder="VD: 05/03/2007" autocomplete="off">'
+    + '<div id="e"></div><button id="nut">Điểm danh</button>'
+    + '<div class="hint">Điện thoại này sẽ được gắn với MSSV của bạn, các lần sau chỉ cần quét mã và bấm nút. '
+    + 'Hãy luôn quét bằng <b>camera điện thoại</b>, không quét bằng Zalo.</div>');
+  document.getElementById('nut').onclick = () => {
+    const mssv = document.getElementById('mssv').value.trim();
+    const ns = document.getElementById('ns').value.trim();
+    if (!mssv || !ns) { document.getElementById('e').innerHTML = '<div class="err">Vui lòng nhập đủ MSSV và ngày sinh.</div>'; return; }
+    bam(mssv, ns);
+  };
+}
+
+async function bam(mssv, ns){
+  const nut = document.getElementById('nut');
+  nut.disabled = true; nut.innerHTML = '<span class="spin"></span>Đang điểm danh...';
+  let c;
+  try { c = await GPS; } catch (e) { loi(e.message); return; }
+  try {
+    const r = await goi({ hanhDong: 'diemDanh', ve: VE, may: MAY, mssv, ns, lat: c.latitude, lng: c.longitude, acc: c.accuracy });
+    hien('<div class="ok"><div class="big">✅</div><h1>Đã điểm danh</h1>'
+      + '<div class="info"><b>' + esc(r.ten) + '</b><br>MSSV ' + esc(r.mssv) + '<br>Lớp ' + esc(r.lop)
+      + ' · Lượt ' + r.lan + '<br>Lúc ' + esc(r.gio) + '</div></div>');
+  } catch (e) {
+    const o = document.getElementById('e');
+    if (o && mssv) { o.innerHTML = '<div class="err">' + esc(e.message) + '</div>'; nut.disabled = false; nut.textContent = 'Điểm danh'; }
+    else loi(e.message);
+  }
+}
+
+batDau();
+</script>
+</body>
+</html>
